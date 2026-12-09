@@ -533,7 +533,7 @@ const HUB_GAS  = 'https://script.google.com/macros/s/AKfycbzqsOqJJQlF4SS1UX_YM6h
 const HUB_USER = 'pea_aoluek_username';
 const HUB_PASS = 'pea_aoluek_password';
 const APP_CODE = 'tree';
-const BUILD = '2026-12-09e';   // เลขรุ่นไฟล์ ใช้เช็กว่าเครื่องโหลดไฟล์ใหม่แล้วจริง
+const BUILD = '2026-12-10a';   // เลขรุ่นไฟล์ ใช้เช็กว่าเครื่องโหลดไฟล์ใหม่แล้วจริง
 
 /* ============ สถานะในหน่วยความจำ ============ */
 const S = { user:null, token:null, year:'2569', data:null, view:'dash', map:null, layers:null, sld:null,
@@ -1813,7 +1813,236 @@ function acceptBlockers(jobId, no){
     text:'จุดที่พบยังไม่ปรับปรุง ' + finds.length + ' จุด',
     detail: finds.slice(0,3).map(f=>(f.DeviceID||'หมุดอิสระ')+' '+(f.TreeType||'')).join(' · '),
     go:'find'});
+  const nIss = acOpenCount(jobId, no);
+  if(nIss) out.push({key:'issue', n:nIss,
+    text:'จุดที่สั่งแก้ไขยังแก้ไม่เสร็จ ' + nIss + ' จุด',
+    detail:'ดูที่หัวข้อ จุดที่ต้องแก้ไข ในใบตรวจรับ', go:'issue'});
   return out;
+}
+
+/* ============================================================
+   จุดที่ต้องแก้ไข
+   ------------------------------------------------------------
+   คณะกรรมการสั่งแก้ → ผู้รับจ้างแก้ → ตรวจซ้ำ → ถึงจะตรวจรับได้
+   ทุกจุดจะถูกพิมพ์ลงในเอกสารตรวจรับ เป็นหลักฐานว่าได้ตัดส่วนที่สั่งแก้แล้ว
+   เก็บที่แท็บ TreeAccept ฝั่งเซิร์ฟเวอร์
+   ============================================================ */
+const AC_FIXED = 'แก้แล้ว';
+let AC = { key:'', rows:[], loaded:false, busy:false, adding:false, fixing:'', pb:'', pa:'' };
+
+function acKey(jobId, no){ return jobId + '#' + no; }
+
+/* จำนวนจุดที่ยังแก้ไม่เสร็จ — ใช้ของที่โหลดมาแล้วก่อน ไม่งั้นใช้ตัวนับจาก bootstrap */
+function acOpenCount(jobId, no){
+  const k = acKey(jobId, no);
+  if(AC.loaded && AC.key === k)
+    return AC.rows.filter(r => String(r.Status||'') !== AC_FIXED).length;
+  const s = (S.data && S.data.accept) ? S.data.accept[k] : null;
+  return s ? num(s.open) : 0;
+}
+
+/* เขียนตัวนับกลับลงข้อมูลในเครื่อง ให้หน้าอื่นเห็นตรงกันโดยไม่ต้องโหลดใหม่ */
+function acSync(jobId, no){
+  if(!S.data) return;
+  S.data.accept = S.data.accept || {};
+  const k = acKey(jobId, no);
+  const n = AC.rows.length;
+  if(!n) delete S.data.accept[k];
+  else S.data.accept[k] = { n, open: AC.rows.filter(r => String(r.Status||'') !== AC_FIXED).length };
+}
+
+async function acLoad(jobId, no, force){
+  const k = acKey(jobId, no);
+  if(!force && AC.loaded && AC.key === k){ acRender(jobId, no); return; }
+  AC = { key:k, rows:[], loaded:false, busy:true, adding:false, fixing:'', pb:'', pa:'' };
+  acRender(jobId, no);
+  try{
+    const r = await tree2('acceptList', { jobId, roundNo: no });
+    AC.rows = r.rows || [];
+    AC.loaded = true;
+    acSync(jobId, no);
+  }catch(e){ toast(e.message, 4000); }
+  AC.busy = false;
+  acRender(jobId, no);
+}
+
+function acRender(jobId, no){
+  const el = document.getElementById('acIssueCard');
+  if(el) el.innerHTML = acCardHtml(jobId, no);
+}
+
+function acPick(which, jobId, no){
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = 'image/*'; inp.capture = 'environment';
+  inp.onchange = async () => {
+    if(!inp.files[0]) return;
+    try{
+      const b = await shrinkImage(inp.files[0]);
+      if(which === 'b') AC.pb = b; else AC.pa = b;
+      acRender(jobId, no);
+      toast('แนบรูปแล้ว');
+    }catch(e){ toast(e.message, 4000); }
+  };
+  inp.click();
+}
+
+function acToggleAdd(jobId, no){
+  AC.adding = !AC.adding; AC.fixing = ''; AC.pb = ''; AC.pa = '';
+  acRender(jobId, no);
+}
+function acToggleFix(jobId, no, id){
+  AC.fixing = (AC.fixing === id) ? '' : id;
+  AC.adding = false; AC.pa = '';
+  acRender(jobId, no);
+}
+
+async function acAdd(jobId, no){
+  if(AC.busy) return;
+  const detail = (document.getElementById('acID')||{}).value || '';
+  if(!detail.trim()){ toast('ยังไม่ได้ใส่สิ่งที่ต้องแก้ไข'); return; }
+  const lineCode = (document.getElementById('acIL')||{}).value || '';
+  const foundDate = (document.getElementById('acIF')||{}).value || '';
+  AC.busy = true; acRender(jobId, no);
+  try{
+    await tree2('acceptAdd', { jobId, roundNo: no, lineCode, detail,
+                               foundDate, photoBase64: AC.pb || '' });
+    AC.adding = false; AC.pb = '';
+    markDirty();
+    await acLoad(jobId, no, true);
+    openAccept(jobId, no);
+    toast('บันทึกจุดที่ต้องแก้ไขแล้ว');
+  }catch(e){
+    toast(e.message, 5000); AC.busy = false; acRender(jobId, no);
+  }
+}
+
+async function acFix(jobId, no, id){
+  if(AC.busy) return;
+  const fixedDate = (document.getElementById('acFD')||{}).value || '';
+  const verifier  = (document.getElementById('acFV')||{}).value || '';
+  AC.busy = true; acRender(jobId, no);
+  try{
+    await tree2('acceptFix', { issueId: id, jobId, roundNo: no,
+                               fixedDate, verifier, photoBase64: AC.pa || '' });
+    AC.fixing = ''; AC.pa = '';
+    markDirty();
+    await acLoad(jobId, no, true);
+    openAccept(jobId, no);
+    toast('บันทึกว่าแก้ไขเสร็จแล้ว');
+  }catch(e){
+    toast(e.message, 5000); AC.busy = false; acRender(jobId, no);
+  }
+}
+
+async function acReopen(jobId, no, id){
+  if(AC.busy) return;
+  AC.busy = true; acRender(jobId, no);
+  try{
+    await tree2('acceptEdit', { issueId: id, status: 'รอแก้' });
+    markDirty();
+    await acLoad(jobId, no, true);
+    openAccept(jobId, no);
+  }catch(e){ toast(e.message, 5000); AC.busy = false; acRender(jobId, no); }
+}
+
+async function acVoid(jobId, no, id){
+  if(AC.busy) return;
+  if(!confirm('ยกเลิกจุดนี้ออกจากใบตรวจรับ จะไม่ถูกพิมพ์ลงเอกสาร ยืนยันหรือไม่')) return;
+  AC.busy = true; acRender(jobId, no);
+  try{
+    await tree2('acceptEdit', { issueId: id, status: 'ยกเลิก' });
+    markDirty();
+    await acLoad(jobId, no, true);
+    openAccept(jobId, no);
+  }catch(e){ toast(e.message, 5000); AC.busy = false; acRender(jobId, no); }
+}
+
+function acCardHtml(jobId, no){
+  const rows = AC.rows || [];
+  const fixed = rows.filter(r => String(r.Status||'') === AC_FIXED);
+  const openN = rows.length - fixed.length;
+  const sup = canOverride();
+
+  const head = `
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px">
+      <h3 style="font-size:16px;flex:1">จุดที่ต้องแก้ไข${AC.loaded ? ' (' + rows.length + ')' : ''}</h3>
+      ${AC.loaded ? `<button class="btn ghost noprint" style="height:34px;font-size:12.5px"
+        onclick="acToggleAdd('${esc(jobId)}',${no})">${AC.adding ? 'ปิด' : 'เพิ่มจุด'}</button>` : ''}
+    </div>
+    <div class="sub" style="margin-bottom:8px">สิ่งที่คณะกรรมการสั่งให้ผู้รับจ้างแก้ ต้องแก้ครบทุกจุดก่อนจึงตรวจรับได้
+      และจะถูกพิมพ์ลงในเอกสารตรวจรับเป็นหลักฐานว่าได้ตัดส่วนที่สั่งแก้แล้ว</div>`;
+
+  if(!AC.loaded){
+    return head + `<div class="sub">${AC.busy ? 'กำลังโหลด…' : 'โหลดข้อมูลไม่สำเร็จ'}</div>`;
+  }
+
+  const sum = rows.length
+    ? `<div style="display:flex;gap:8px;margin-bottom:10px">
+         <span class="pill ${openN ? 'p-warn' : 'p-ok'}">ยังไม่แก้ ${openN} จุด</span>
+         <span class="pill p-ok">แก้แล้ว ${fixed.length} จุด</span>
+       </div>`
+    : '<div class="sub" style="margin-bottom:8px">ยังไม่มีจุดที่สั่งแก้ไขในรอบนี้</div>';
+
+  const addForm = AC.adding ? `
+    <div style="background:#FAF9F6;border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px" class="noprint">
+      <div class="field"><label>ไลน์ หรือ จุดที่พบ</label>
+        <input class="inp" style="width:100%" id="acIL" placeholder="เช่น ALA03WR-101 กม.4+200"></div>
+      <div class="field" style="margin-top:8px"><label>สิ่งที่ต้องแก้ไข</label>
+        <input class="inp" style="width:100%" id="acID" placeholder="เช่น กิ่งยางพาดสาย ตัดไม่หมด"></div>
+      <div class="field" style="margin-top:8px"><label>วันที่แจ้ง</label>
+        <input class="inp" type="date" id="acIF" value="${esc(todayISO())}"></div>
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button class="btn ghost" style="flex:1;height:40px" onclick="acPick('b','${esc(jobId)}',${no})">
+          ${AC.pb ? 'แนบรูปก่อนแก้แล้ว' : 'ถ่ายรูปก่อนแก้'}</button>
+        <button class="btn ok" style="flex:1;height:40px" ${AC.busy?'disabled':''}
+          onclick="acAdd('${esc(jobId)}',${no})">${AC.busy ? 'กำลังบันทึก…' : 'บันทึกจุดนี้'}</button>
+      </div>
+    </div>` : '';
+
+  const list = rows.map(r => {
+    const done = String(r.Status||'') === AC_FIXED;
+    const id = String(r.IssueID||'');
+    const fixForm = (AC.fixing === id) ? `
+      <div style="background:#FAF9F6;border:1px solid var(--line);border-radius:12px;padding:12px;margin:8px 0" class="noprint">
+        <div class="fieldrow">
+          <div class="field"><label>วันที่แก้เสร็จ</label>
+            <input class="inp" type="date" id="acFD" value="${esc(todayISO())}"></div>
+          <div class="field"><label>ผู้ตรวจซ้ำ</label>
+            <input class="inp" type="text" id="acFV" value="${esc(S.user ? S.user.name : '')}"></div>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:10px">
+          <button class="btn ghost" style="flex:1;height:40px" onclick="acPick('a','${esc(jobId)}',${no})">
+            ${AC.pa ? 'แนบรูปหลังแก้แล้ว' : 'ถ่ายรูปหลังแก้'}</button>
+          <button class="btn ok" style="flex:1;height:40px" ${AC.busy?'disabled':''}
+            onclick="acFix('${esc(jobId)}',${no},'${esc(id)}')">${AC.busy ? 'กำลังบันทึก…' : 'ยืนยันแก้เสร็จ'}</button>
+        </div>
+      </div>` : '';
+    return `
+      <div style="padding:10px 0;border-top:1px solid var(--line2)">
+        <div style="display:flex;gap:10px;align-items:flex-start">
+          <div style="flex:1;min-width:0">
+            <div style="font-size:13.5px;font-weight:600">${esc(r.Detail||'')}</div>
+            <div class="sub">${esc(r.LineCode || 'ไม่ได้ระบุไลน์')} · แจ้ง ${esc(dateShow(r.FoundDate)||'-')}${
+              done ? ' · แก้เสร็จ ' + esc(dateShow(r.FixedDate)||'-') + ' · ตรวจซ้ำโดย ' + esc(r.Verifier||'-') : ''}</div>
+            <div class="sub">รูปก่อน ${r.PhotoBefore ? 'มี' : '<span style="color:var(--warn)">ยังไม่มี</span>'}
+              · รูปหลัง ${r.PhotoAfter ? 'มี' : (done ? '<span style="color:var(--warn)">ยังไม่มี</span>' : 'ยังไม่มี')}</div>
+          </div>
+          <span class="pill ${done ? 'p-ok' : 'p-warn'}" style="flex-shrink:0">${done ? 'แก้แล้ว' : 'รอแก้'}</span>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:8px" class="noprint">
+          ${done
+            ? `<button class="btn ghost" style="height:34px;padding:0 12px;font-size:12.5px"
+                 onclick="acReopen('${esc(jobId)}',${no},'${esc(id)}')">กลับเป็นรอแก้</button>`
+            : `<button class="btn ok" style="height:34px;padding:0 12px;font-size:12.5px"
+                 onclick="acToggleFix('${esc(jobId)}',${no},'${esc(id)}')">${AC.fixing === id ? 'ปิด' : 'แก้แล้ว'}</button>`}
+          ${sup ? `<button class="btn ghost" style="height:34px;padding:0 12px;font-size:12.5px"
+                 onclick="acVoid('${esc(jobId)}',${no},'${esc(id)}')">ยกเลิกจุดนี้</button>` : ''}
+        </div>
+        ${fixForm}
+      </div>`;
+  }).join('');
+
+  return head + sum + addForm + list;
 }
 
 function openAccept(jobId, no){
@@ -1888,6 +2117,8 @@ function openAccept(jobId, no){
           </div>`;
         }).join('') : '<div class="sub">ใบงานนี้ยังไม่มีรายการไลน์แยกในระบบ</div>'}
       </div>
+
+      <div class="card" id="acIssueCard" style="margin-bottom:12px"></div>
 
       <div class="card" style="margin-bottom:12px">
         <h3 style="font-size:16px;margin-bottom:10px">สรุปผลการตรวจรับ</h3>
@@ -1982,6 +2213,7 @@ function openAccept(jobId, no){
     </div>
    </div>
   </div>`;
+  acLoad(jobId, no);
 }
 
 async function toggleFix(findId, on, jobId, no){
@@ -5132,10 +5364,85 @@ async function openPayReport(jobId, no){
   try{
     const r = await tree2('payReport', {jobId, installment: no});
     window.__payReport = r;
+    window.__payCheck = null;
     payReportForm(r);
+    try{ r.mapLines = await payMapLines(r); }catch(e){ r.mapLines = null; }
+    try{
+      window.__payCheck = await tree2('acceptCheck', {jobId, installment: no});
+      const c = document.getElementById('prCheck');
+      if(c) c.innerHTML = payCheckHtml(window.__payCheck);
+    }catch(e){
+      const c = document.getElementById('prCheck');
+      if(c) c.innerHTML = '<div class="sub">ตรวจรายการก่อนออกเอกสารไม่สำเร็จ · ' + esc(e.message) + '</div>';
+    }
   }catch(e){
     $('#prBody').innerHTML = `<div class="card"><div class="sub">${esc(e.message)}</div></div>`;
   }
+}
+
+/* ปีที่ยังไม่ได้ลงไลน์รายเส้นในตาราง ให้เอกสารใช้ช่วงสายที่กำหนดไว้บนแผนที่แทน
+   ไม่งั้นเอกสารจะพิมพ์ออกมาว่า 0 ไลน์ จาก 0 ไลน์ ซึ่งเสี่ยงถูกตีกลับ */
+async function payMapLines(r){
+  if((r.lines||[]).some(l => l.cutDate)) return null;
+  const jobId = r.job.JobID;
+  const fix = (S.data.linefix || []).filter(x => String(x.JobID) === String(jobId));
+  if(!fix.length) return null;
+  try{ await loadMvLines(); }catch(e){}
+  const byId = {};
+  (S.sld||[]).forEach(p => { if(p.id) byId[p.id] = p; });
+  const out = [];
+  fix.forEach(x => {
+    const k = String(x.SegKey || '');
+    const i = k.lastIndexOf('#');
+    if(i < 0) return;
+    const f = k.slice(0, i), si = num(k.slice(i + 1));
+    const item = S.mv && S.mv[f] ? S.mv[f][si] : null;
+    const seg = item && item.v;
+    const nid = (S.segGeo && S.segGeo.near && S.segGeo.near[f]) ? S.segGeo.near[f][si] : '';
+    const dev = nid ? byId[nid] : null;
+    out.push({
+      feeder: f, idx: si,
+      km: seg ? arKm(seg) : 0,
+      place: dev ? (dev.name || dev.id || '') : ''
+    });
+  });
+  out.sort((a, b) => a.feeder === b.feeder ? a.idx - b.idx : String(a.feeder).localeCompare(String(b.feeder)));
+  const km = out.reduce((s, x) => s + (x.km || 0), 0);
+  return { rows: out, km };
+}
+
+/* ด่านกันพลาดก่อนออกเอกสาร — ครบทุกข้อแล้วจึงควรออกเลขและพิมพ์ */
+function payCheckHtml(ck){
+  if(!ck || !ck.items) return '';
+  const bad = ck.items.filter(i => i.ok === false).length;
+  const dot = ok => ok === null
+    ? '<span class="pill p-gray" style="flex-shrink:0">ดูเพิ่ม</span>'
+    : (ok ? '<span class="pill p-ok" style="flex-shrink:0">ครบ</span>'
+          : '<span class="pill p-bad" style="flex-shrink:0">ยังไม่ครบ</span>');
+  return `
+    <div class="plabel">ตรวจก่อนออกเอกสาร</div>
+    <div class="sub" style="margin-bottom:8px">${bad
+      ? 'ยังติด ' + bad + ' ข้อ ถ้าออกเอกสารทั้งแบบนี้ เสี่ยงถูกตีกลับตอนตั้งเบิก'
+      : 'ครบทุกข้อแล้ว ออกเอกสารได้'}</div>
+    ${ck.items.map(i => `
+      <div style="display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-top:1px solid var(--line2)">
+        <div style="flex:1;min-width:0">
+          <div style="font-size:13.5px;font-weight:600">${esc(i.label)}</div>
+          <div class="sub">${esc(i.value)}${i.note ? ' · ' + esc(i.note) : ''}</div>
+        </div>
+        ${dot(i.ok)}
+      </div>`).join('')}
+    ${ck.committee && ck.committee.warn ? `
+      <div class="blockbox" style="margin-top:10px">
+        <div style="font-weight:600;font-size:13.5px;color:#8A2E20">เรื่องรายชื่อกรรมการ</div>
+        <div class="sub" style="color:#8A2E20">${esc(ck.committee.warn)}</div>
+      </div>` : ''}
+    ${ck.override ? `
+      <div style="margin-top:10px;background:var(--pea-soft);border-radius:10px;padding:11px;font-size:12.5px;color:#3E1A54;line-height:1.65">
+        <b>รอบนี้ตรวจรับโดยการยกเว้น</b><br>${esc(ck.override.by)} · ${esc(ck.override.at)}<br>
+        เหตุผล: ${esc(ck.override.reason)}<br>
+        <span class="sub" style="color:#3E1A54">เหตุผลนี้จะถูกพิมพ์ลงในเอกสารด้วย ไม่ซ่อน</span>
+      </div>` : ''}`;
 }
 
 function payReportForm(r){
@@ -5163,8 +5470,13 @@ function payReportForm(r){
       </div>
     </div>
 
+    <div class="card" id="prCheck"><div class="sub">กำลังตรวจรายการก่อนออกเอกสาร…</div></div>
+
     <div class="card">
-      <div class="plabel">คณะกรรมการตรวจรับ ปี ${esc(r.job.Year)}</div>
+      <div class="plabel">คณะกรรมการตรวจรับ ${r.commFrozen ? 'ที่ตรึงไว้กับงวดนี้' : 'ปี ' + esc(r.job.Year)}</div>
+      ${r.commFrozen
+        ? `<div class="sub" style="margin-bottom:4px">ตรึงไว้เมื่อ ${esc(r.commFrozenAt||'')} · แก้รายชื่อประจำปีทีหลังก็ไม่กระทบเอกสารฉบับนี้</div>`
+        : `<div class="sub" style="margin-bottom:4px">ยังไม่ตรึง · ระบบจะตรึงชื่อชุดนี้ไว้ให้เองเมื่อกดยืนยันตรวจรับ</div>`}
       ${cm.length ? cm.map(c => `<div style="display:flex;gap:10px;padding:8px 0;border-top:1px solid var(--line2)">
           <div style="flex:1"><div style="font-size:13.5px;font-weight:600">${esc(c.Name || '(ยังไม่ได้ใส่ชื่อ)')}</div>
           <div class="sub">${esc(c.Position || '')}</div></div>
@@ -5314,6 +5626,11 @@ function payReportHtml(r){
   const before = (r.photos || []).filter(p => String(p.kind).indexOf('ก่อน') >= 0).slice(0, 6);
   const after  = (r.photos || []).filter(p => String(p.kind).indexOf('หลัง') >= 0).slice(0, 6);
   const cut = (r.lines || []).filter(l => l.cutDate);
+  const mp = (!cut.length && r.mapLines && r.mapLines.rows.length) ? r.mapLines : null;
+  const iss = (r.acceptIssues || []);
+  const issFixed = iss.filter(x => String(x.Status||'') === 'แก้แล้ว');
+  const issLast = issFixed.map(x => x.FixedDate).filter(Boolean).sort().slice(-1)[0] || '';
+
 
   const sign = (name, pos, label) => `
     <div class="sg">
@@ -5350,7 +5667,9 @@ ${draft ? '<div class="draftnote">ฉบับร่าง — ' + esc(r.blockRe
 
 <h2>๑. ผลการดำเนินงาน</h2>
 <p>ผู้รับจ้างได้ดำเนินการตัดต้นไม้ใกล้แนวระบบจำหน่ายตามใบงานข้างต้น รอบที่ ${esc(r.installment)}
-แล้วเสร็จจำนวน ${esc(r.cutCount)} ไลน์ จากทั้งหมด ${esc(r.lineCount)} ไลน์
+${mp ? `แล้วเสร็จครบตามแนวระบบจำหน่ายที่กำหนดไว้ในใบงาน รวม ${esc(mp.rows.length)} ช่วงสาย ระยะทาง ${fmt(mp.km)} กิโลเมตร`
+     : `แล้วเสร็จจำนวน ${esc(r.cutCount)} ไลน์ จากทั้งหมด ${esc(r.lineCount)} ไลน์`}
+${iss.length ? `โดยคณะกรรมการได้แจ้งให้แก้ไข ${esc(iss.length)} จุด และผู้รับจ้างได้แก้ไขครบถ้วนแล้ว` : ''}
 คณะกรรมการได้ตรวจรับงานแล้วเห็นว่าถูกต้องครบถ้วนตามรูปแบบและข้อกำหนดของการไฟฟ้าส่วนภูมิภาค</p>
 
 <h2>๒. จำนวนเงินที่ขอเบิกจ่าย</h2>
@@ -5374,15 +5693,49 @@ ${cut.length ? `<table>
   <tbody>${cut.map((l,i) => `<tr><td class="c">${i+1}</td><td class="nw">${esc(l.lineCode)}</td>
     <td>${esc(l.placeName || '')}</td><td class="c nw">${esc(thaiDateShort(l.cutDate))}</td>
     <td class="nw">${esc(l.by || '')}</td></tr>`).join('')}</tbody></table>`
-  : '<p class="note">ยังไม่มีรายการไลน์ที่บันทึกวันตัดของรอบนี้</p>'}
+  : (mp ? `<p class="note">ใบงานปีนี้กำหนดขอบเขตงานเป็นช่วงสายบนผังระบบจำหน่าย
+      รายการด้านล่างคือช่วงสายที่กำหนดให้ใบงานนี้ ตรวจรับเมื่อ
+      ${esc(r.round && r.round.AcceptDate ? thaiDate(r.round.AcceptDate) : '-')}</p>
+    <table>
+      <thead><tr><th style="width:13mm">ลำดับ</th><th style="width:30mm">ฟีดเดอร์</th>
+        <th style="width:24mm">ช่วงที่</th><th>บริเวณใกล้เคียง</th><th style="width:26mm">ระยะทาง (กม.)</th></tr></thead>
+      <tbody>${mp.rows.map((x, i) => `<tr><td class="c">${i+1}</td><td class="nw">${esc(x.feeder)}</td>
+        <td class="c">${esc(x.idx)}</td><td>${esc(x.place || '')}</td>
+        <td class="n">${x.km ? fmt(x.km) : '-'}</td></tr>`).join('')}
+        <tr><td colspan="4" style="text-align:right;font-weight:700">รวม ${esc(mp.rows.length)} ช่วงสาย</td>
+            <td class="n amt">${fmt(mp.km)}</td></tr></tbody></table>`
+    : '<p class="note">ยังไม่มีรายการไลน์ที่บันทึกวันตัดของรอบนี้</p>')}
 
-<h2>๔. ความเห็นของคณะกรรมการตรวจรับ</h2>
+<h2>๔. จุดที่ต้องแก้ไขและผลการแก้ไข</h2>
+${iss.length ? `<table>
+  <thead><tr><th style="width:13mm">ที่</th><th style="width:34mm">จุด / ไลน์</th><th>สิ่งที่ต้องแก้ไข</th>
+    <th style="width:24mm">แจ้งเมื่อ</th><th style="width:24mm">แก้เสร็จ</th><th style="width:30mm">ผู้ตรวจซ้ำ</th></tr></thead>
+  <tbody>${iss.map((x, i) => `<tr><td class="c">${i+1}</td><td class="nw">${esc(x.LineCode || '-')}</td>
+    <td>${esc(x.Detail || '')}</td>
+    <td class="c nw">${esc(thaiDateShort(x.FoundDate) || '-')}</td>
+    <td class="c nw">${String(x.Status||'') === 'แก้แล้ว' ? esc(thaiDateShort(x.FixedDate) || '-') : '<b>ยังไม่แก้</b>'}</td>
+    <td class="nw">${esc(x.Verifier || '')}</td></tr>`).join('')}</tbody></table>
+  <p class="note">คณะกรรมการแจ้งให้แก้ไข ${esc(iss.length)} จุด
+  ${issFixed.length === iss.length
+    ? 'ผู้รับจ้างได้แก้ไขครบทุกจุด' + (issLast ? ' เมื่อ ' + esc(thaiDate(issLast)) : '') +
+      ' และคณะกรรมการได้ตรวจซ้ำแล้ว'
+    : '<b>ยังแก้ไขไม่ครบ เหลืออีก ' + esc(iss.length - issFixed.length) + ' จุด</b>'}</p>`
+  : '<p class="note">คณะกรรมการตรวจแล้วไม่พบจุดที่ต้องสั่งแก้ไขในรอบนี้</p>'}
+
+${r.override ? `<p class="note" style="border:1px solid #B4402E;padding:3mm;border-radius:2mm">
+  <b>ตรวจรับโดยการยกเว้น</b> โดย ${esc(r.override.by)} เมื่อ ${esc(r.override.at)}<br>
+  เหตุผล ${esc(r.override.reason)}</p>` : ''}
+
+<h2>๕. ความเห็นของคณะกรรมการตรวจรับ</h2>
 <p>คณะกรรมการตรวจรับได้ตรวจสอบผลงานแล้ว เห็นควรอนุมัติเบิกจ่ายเงินให้แก่ผู้รับจ้างตามจำนวนข้างต้น</p>
 
 <div class="signs">
   ${cm.length ? cm.map(c => sign(c.Name, c.Position, c.Role)).join('')
     : sign('', '', 'ประธานกรรมการ') + sign('', '', 'กรรมการ') + sign('', '', 'กรรมการ')}
 </div>
+${r.commFrozen ? `<p class="note">รายชื่อคณะกรรมการชุดนี้บันทึกตรึงไว้ ณ วันที่ตรวจรับ
+  (${esc(r.commFrozenAt || '')}) เอกสารฉบับนี้พิมพ์ซ้ำกี่ครั้งก็ได้รายชื่อชุดเดิมเสมอ</p>` : ''}
+${r.commWarn ? `<p class="note" style="color:#B4402E"><b>ข้อควรตรวจสอบ</b> ${esc(r.commWarn)}</p>` : ''}
 
 <div class="signs" style="margin-top:9mm">
   ${sign((r.round && r.round.Inspector) || sg.supervisorName, sg.supervisorPos || 'ผู้ควบคุมงาน', '')}
