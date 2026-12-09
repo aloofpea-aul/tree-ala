@@ -156,6 +156,16 @@ tr.click:hover{background:#FBF8FD;cursor:pointer}
 .arln .sw{display:inline-block;width:13px;height:4px;border-radius:2px;vertical-align:middle;margin-right:6px}
 .artg{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12.5px;padding:7px 0;border-top:1px solid #EFEBE4}
 .artg input{width:19px;height:19px;accent-color:var(--pea)}
+.hlrow{display:flex;align-items:center;gap:9px;padding:7px 0;border-top:1px solid #F0EDE6;font-size:12.5px}
+.hlrow:first-child{border-top:0}
+.hlrow .l{flex:1;color:var(--muted)}
+.hlrow .v{color:#2B2520;font-weight:500;text-align:right}
+.hlhead{font-family:'Kanit';font-size:13.5px;color:var(--pea);margin:15px 0 2px}
+.hlbig{display:flex;align-items:center;gap:11px;padding:12px 14px;border-radius:11px}
+.hlbig.ok{background:var(--ok-soft);color:#245F42}
+.hlbig.warn{background:var(--warn-soft);color:#7A5A10}
+.hlbig .n{font-family:'Kanit';font-size:16px;line-height:1.3}
+.hlwarn{font-size:12px;color:#8A5E00;margin-top:8px;line-height:1.75}
 /* --- ชั้นกำลังโหลด --- */
 .busy{position:absolute;inset:0;background:rgba(246,245,241,.94);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;z-index:70;text-align:center;padding:24px}
 .busy .msg{font-family:'Kanit',sans-serif;font-size:16px;font-weight:500}
@@ -458,6 +468,9 @@ body.sheeton .fab{opacity:0;visibility:hidden;pointer-events:none}
       <button class="iconbtn only-m" onclick="go('map')" aria-label="แผนที่" title="แผนที่">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5 3 7v12l6-2 6 2 6-2V5l-6 2Z"/><path d="M9 5v12"/><path d="M15 7v12"/></svg>
       </button>
+      <button class="iconbtn hide" id="btnHealth" onclick="openHealth()" aria-label="สุขภาพระบบ" title="สุขภาพระบบ">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg>
+      </button>
       <button class="iconbtn" id="btnReload" onclick="reloadAll()" aria-label="โหลดข้อมูลใหม่ทั้งหมด" title="โหลดข้อมูลใหม่ทั้งหมด">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3.2-6.9"/><path d="M21 4v5h-5"/></svg>
       </button>
@@ -520,7 +533,7 @@ const HUB_GAS  = 'https://script.google.com/macros/s/AKfycbzqsOqJJQlF4SS1UX_YM6h
 const HUB_USER = 'pea_aoluek_username';
 const HUB_PASS = 'pea_aoluek_password';
 const APP_CODE = 'tree';
-const BUILD = '2026-12-09d';   // เลขรุ่นไฟล์ ใช้เช็กว่าเครื่องโหลดไฟล์ใหม่แล้วจริง
+const BUILD = '2026-12-09e';   // เลขรุ่นไฟล์ ใช้เช็กว่าเครื่องโหลดไฟล์ใหม่แล้วจริง
 
 /* ============ สถานะในหน่วยความจำ ============ */
 const S = { user:null, token:null, year:'2569', data:null, view:'dash', map:null, layers:null, sld:null,
@@ -817,7 +830,7 @@ function netBar(on){
 const API_TIMEOUT = 20000;
 /* บางคำสั่งเขียนทีเดียวหลายสิบแถว ให้เวลานานกว่าปกติ จะได้ไม่ตัดกลางคัน */
 const SLOW_ACTIONS = { saveLineFixBulk: 60000 };
-const READ_ACTIONS = ['bootstrap','version','sldPoints'];
+const READ_ACTIONS = ['bootstrap','version','sldPoints','health'];
 const READ_FNS = ['patrolList','patrolSummary','patrolNear','committeeGet','payReport','payGroups','payDocNo'];
 
 function apiMayRetry(action, payload){
@@ -1034,6 +1047,7 @@ async function startApp(){
   const warm = lsGet('data_'+S.year);
   if(!(warm && warm.jobs && warm.jobs.length)) splash('กำลังโหลดข้อมูล…');
   if(S.user) $('#whoami').textContent = S.user.name || '';
+  if(canOverride()){ const hb = $('#btnHealth'); if(hb) hb.classList.remove('hide'); }
   await loadYear(S.year);
   if(!S.data){
     splash('โหลดข้อมูลไม่สำเร็จ ลองใหม่อีกครั้ง');
@@ -3040,6 +3054,118 @@ async function flushQueue(){
   queueBar();
 }
 window.addEventListener('online', flushQueue);
+
+/* ===== หน้าสุขภาพระบบ สำหรับผู้ดูแล =====
+   รวมทุกอย่างที่ต้องรู้ว่าระบบยังดีอยู่ไหมไว้ที่เดียว
+   จะได้ไม่ต้องเปิดหลังบ้านไปไล่ดูทีละหน้า และส่งต่อให้คนอื่นดูแลแทนได้ */
+const HL_TRG = {
+  patrolPullTree:    'ดึงเรื่องจากพาโทรล ทุก 15 นาที',
+  onTreeSheetChange: 'ล้างแคชเมื่อมีคนแก้ชีตเอง',
+  patrolDigest:      'สรุปพาโทรลส่งไลน์',
+  lineRoundReminder: 'เตือนรอบตรวจรับทางไลน์',
+  lineWeekly:        'สรุปรายสัปดาห์ทางไลน์'
+};
+
+async function openHealth(){
+  if(!canOverride()){ toast('หน้านี้สำหรับผู้ดูแลระบบ'); return; }
+  openSheet('สุขภาพระบบ', 'ตรวจทุกส่วนในที่เดียว',
+            '<div id="hlBody"><div class="card"><div class="sub">กำลังตรวจ…</div></div></div>');
+  const t0 = Date.now();
+  let h = null, err = '';
+  try{ h = await api('health', {}); }catch(e){ err = e.message || String(e); }
+  hlRender(h, err, Date.now() - t0);
+}
+
+function hlLine(label, val, state){
+  const t = { ok:'ปกติ', warn:'ควรดู', bad:'มีปัญหา', gray:'—' };
+  return '<div class="hlrow"><span class="l">' + esc(label) + '</span>' +
+         '<span class="v">' + esc(val) + '</span>' +
+         (state ? '<span class="pill p-' + state + '">' + esc(t[state] || '') + '</span>' : '') +
+         '</div>';
+}
+
+function hlRender(h, err, ms){
+  const box = document.getElementById('hlBody');
+  if(!box) return;
+
+  if(!h){
+    box.innerHTML = '<div class="card"><div class="hlbig warn"><div class="n">ติดต่อหลังบ้านไม่ได้</div></div>' +
+      '<div class="sub" style="margin-top:8px">' + esc(err || 'ไม่ทราบสาเหตุ') + '</div>' +
+      '<button class="btn ok" style="width:100%;margin-top:12px" onclick="openHealth()">ตรวจอีกครั้ง</button></div>';
+    return;
+  }
+
+  const r = h.rows || {}, trg = h.triggers || {}, pt = h.patrol || null, cr = h.cfgRaw || {};
+  const warn = [];
+
+  const srvState = ms > 6000 ? 'warn' : 'ok';
+  if(srvState === 'warn') warn.push('หลังบ้านตอบช้ากว่าปกติ');
+
+  const miss = Object.keys(HL_TRG).filter(k => !trg[k]);
+  if(miss.length) warn.push('ตัวตั้งเวลาหายไป ' + miss.length + ' ตัว');
+
+  let ptVal = 'ยังไม่มีบันทึก', ptState = 'gray';
+  if(pt){
+    const sec = (pt.ms != null) ? (pt.ms / 1000).toFixed(1) + ' วิ' : '-';
+    const at = pt.at ? String(pt.at).slice(11, 16) + ' น.' : '';
+    ptVal = sec + (at ? ' · ' + at : '');
+    ptState = (pt.ok === false) ? 'bad' : 'ok';
+    if(pt.ok === false) warn.push('สะพานพาโทรลรอบล่าสุดไม่สำเร็จ' + (pt.error ? ' — ' + pt.error : ''));
+  }
+
+  if(!cr.sld) warn.push('ช่อง SLD_SHEET_ID ในชีต Config ยังว่าง ตอนนี้ใช้ค่าสำรองในโค้ดแทน');
+
+  const cur = parseInt(h.cfgYear, 10) || 0;
+  const nxt = cur ? String(cur + 1) : '';
+  const nJobs = nxt ? ((h.jobsByYear || {})[nxt] || 0) : 0;
+
+  const qn = (typeof queueCount === 'function') ? queueCount() : 0;
+  if(qn) warn.push('มีของค้างรอส่ง ' + qn + ' รายการ');
+  const swOn = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+
+  const head = warn.length
+    ? '<div class="hlbig warn"><div class="n">มี ' + warn.length + ' เรื่องที่ควรดู</div></div>' +
+      '<div class="hlwarn">· ' + warn.map(esc).join('<br>· ') + '</div>'
+    : '<div class="hlbig ok"><div class="n">ปกติดีทุกส่วน</div></div>';
+
+  box.innerHTML = '<div class="card">' + head +
+    '<div class="hlhead">หลังบ้าน</div>' +
+    hlLine('ตอบกลับใน', (ms / 1000).toFixed(1) + ' วินาที', srvState) +
+    hlLine('รุ่นโค้ดหลังบ้าน', String(h.codeVer || '-'), '') +
+    hlLine('ตรวจเมื่อ', String(h.at || '-').slice(11, 16) + ' น.', '') +
+
+    '<div class="hlhead">งานเบื้องหลัง</div>' +
+    Object.keys(HL_TRG).map(k =>
+      hlLine(HL_TRG[k], trg[k] ? 'ตั้งไว้แล้ว' : 'ไม่พบ', trg[k] ? 'ok' : 'warn')).join('') +
+    hlLine('ดึงพาโทรล รอบล่าสุด', ptVal, ptState) +
+
+    '<div class="hlhead">ปริมาณข้อมูล</div>' +
+    hlLine('ใบงานทุกปี', fmt0(r.jobs) + ' ใบ', '') +
+    hlLine('ไลน์', fmt0(r.lines) + ' เส้น', '') +
+    hlLine('ช่วงสายที่กำหนดเอง', fmt0(r.linefix) + ' เส้น', '') +
+    hlLine('งวดเงิน', fmt0(r.payments) + ' งวด', '') +
+    hlLine('เรื่องพาโทรล', fmt0(r.patrol) + ' เรื่อง', '') +
+    hlLine('บันทึกการใช้งาน', fmt0(r.logs) + ' แถว', r.logs > 9000 ? 'warn' : 'ok') +
+
+    '<div class="hlhead">ตั้งค่าในชีต</div>' +
+    hlLine('รหัสชีต SLD', cr.sld ? 'กรอกแล้ว' : 'ว่าง ใช้ค่าสำรอง', cr.sld ? 'ok' : 'warn') +
+    hlLine('โฟลเดอร์เก็บรูป', cr.photo ? 'กรอกแล้ว' : 'ยังไม่กรอก', cr.photo ? 'ok' : 'gray') +
+    hlLine('โทเคนไลน์', cr.line ? 'กรอกแล้ว' : 'ยังไม่กรอก', cr.line ? 'ok' : 'gray') +
+    hlLine('สะพานพาโทรล', String(cr.patrolLink || 'TRUE'), '') +
+
+    '<div class="hlhead">ความพร้อมปีถัดไป</div>' +
+    hlLine('ปีที่เปิดใช้ตอนนี้', String(h.cfgYear || '-'), '') +
+    (nxt ? hlLine('ใบงานปี ' + nxt, nJobs ? fmt0(nJobs) + ' ใบ' : 'ยังไม่มี', nJobs ? 'ok' : 'gray') : '') +
+
+    '<div class="hlhead">ในเครื่องนี้</div>' +
+    hlLine('หน้าเว็บรุ่น', String(typeof BUILD !== 'undefined' ? BUILD : '-'), '') +
+    hlLine('เปิดจากเครื่อง', swOn ? 'ใช่ เปิดได้แม้ไม่มีเน็ต' : 'ยัง รอรอบหน้า', swOn ? 'ok' : 'gray') +
+    hlLine('ของค้างรอส่ง', qn ? qn + ' รายการ' : 'ไม่มี', qn ? 'warn' : 'ok') +
+
+    '<button class="btn ok" style="width:100%;margin-top:14px" onclick="closeSheet();reloadAll()">ดึงข้อมูลใหม่ทั้งหมด</button>' +
+    '<button class="btn" style="width:100%;margin-top:8px" onclick="openHealth()">ตรวจอีกครั้ง</button>' +
+    '</div>';
+}
 
 /* ---------- แผนที่ (Longdo Map) ---------- */
 const MONTHS_TH = ['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน',
