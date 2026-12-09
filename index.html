@@ -516,7 +516,7 @@ const HUB_GAS  = 'https://script.google.com/macros/s/AKfycbzqsOqJJQlF4SS1UX_YM6h
 const HUB_USER = 'pea_aoluek_username';
 const HUB_PASS = 'pea_aoluek_password';
 const APP_CODE = 'tree';
-const BUILD = '2026-12-09a';   // เลขรุ่นไฟล์ ใช้เช็กว่าเครื่องโหลดไฟล์ใหม่แล้วจริง
+const BUILD = '2026-12-09b';   // เลขรุ่นไฟล์ ใช้เช็กว่าเครื่องโหลดไฟล์ใหม่แล้วจริง
 
 /* ============ สถานะในหน่วยความจำ ============ */
 const S = { user:null, token:null, year:'2569', data:null, view:'dash', map:null, layers:null, sld:null,
@@ -537,11 +537,22 @@ const LS = 'treeala';
   }
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('sw.js').catch(()=>{});
+    setTimeout(swAsk, 2500);     /* ถามเองอีกทางกันพลาด */
   });
   navigator.serviceWorker.addEventListener('message', e => {
-    if(e.data === 'newbuild') swBar();
+    const d = e.data;
+    if(d === 'newbuild') swBar();
+    else if(d && d.latest && typeof BUILD !== 'undefined' && d.latest !== BUILD) swBar();
   });
 })();
+
+/* ถามตัวช่วยว่าเลขรุ่นล่าสุดที่เห็นจากเน็ตคืออะไร ถ้าไม่ตรงกับที่เปิดอยู่ก็ขึ้นแถบ */
+function swAsk(){
+  try{
+    const c = navigator.serviceWorker.controller;
+    if(c) c.postMessage('checkbuild');
+  }catch(e){}
+}
 
 function swBar(){
   if(document.getElementById('swbar')) return;
