@@ -15,6 +15,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="tree-icon-180.png">
 <link rel="icon" type="image/png" sizes="192x192" href="tree-icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="tree-icon-512.png">
+<link rel="manifest" href="tree-manifest.json">
 <title>งานตัดต้นไม้ กฟส.อ่าวลึก</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kanit:wght@500;600&family=IBM+Plex+Sans+Thai:wght@400;500;600&display=swap" media="print" onload="this.media='all'">
 <style>
@@ -135,6 +136,10 @@ tr.click:hover{background:#FBF8FD;cursor:pointer}
 .maplegend{position:absolute;left:12px;bottom:12px;z-index:20;background:rgba(255,255,255,.96);padding:10px 12px;border-radius:10px;border:1px solid var(--line);font-size:12px;line-height:1.9;box-shadow:0 2px 8px rgba(0,0,0,.12)}
 .maplegend i{display:inline-block;width:20px;height:5px;border-radius:3px;vertical-align:middle;margin-right:7px}
 .arbtn{border:1px solid #C98A16;background:#FFF8E8;color:#8A5E00;border-radius:9px;padding:7px 12px;font-size:12px;cursor:pointer;font-family:inherit;white-space:nowrap}
+#swbar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(92px + var(--navpad,0px));z-index:70;background:#2B2520;color:#fff;border-radius:12px;padding:9px 10px 9px 14px;font-size:12.5px;display:flex;align-items:center;gap:8px;box-shadow:0 5px 18px rgba(0,0,0,.32);max-width:92vw}
+#swbar button{border:0;background:#C98A16;color:#fff;border-radius:8px;padding:6px 12px;font-size:12px;font-family:inherit;cursor:pointer;white-space:nowrap}
+#swbar button[disabled]{opacity:.6}
+#swbar button.x{background:transparent;color:#B9B2A9;padding:2px 5px;font-size:17px;line-height:1}
 .arbtn.on{background:#C98A16;border-color:#C98A16;color:#fff;font-weight:600}
 .arbtn.undo{border-color:#B4402E;background:#FBECE8;color:#8A2E20}
 .arpanel{position:absolute;left:12px;top:12px;z-index:21;background:rgba(255,255,255,.97);border:1px solid #D9D5CC;border-radius:10px;padding:9px 11px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.14);max-width:min(320px,74vw)}
@@ -511,12 +516,51 @@ const HUB_GAS  = 'https://script.google.com/macros/s/AKfycbzqsOqJJQlF4SS1UX_YM6h
 const HUB_USER = 'pea_aoluek_username';
 const HUB_PASS = 'pea_aoluek_password';
 const APP_CODE = 'tree';
-const BUILD = '2026-11-02a';   // เลขรุ่นไฟล์ ใช้เช็กว่าเครื่องโหลดไฟล์ใหม่แล้วจริง
+const BUILD = '2026-12-09a';   // เลขรุ่นไฟล์ ใช้เช็กว่าเครื่องโหลดไฟล์ใหม่แล้วจริง
 
 /* ============ สถานะในหน่วยความจำ ============ */
 const S = { user:null, token:null, year:'2569', data:null, view:'dash', map:null, layers:null, sld:null,
             stamp:'', checking:false };
 const LS = 'treeala';
+
+/* ===== เปิดให้ไว และเปิดได้แม้สัญญาณอ่อน =====
+   ตัวช่วย sw.js เก็บตัวแอปไว้ในเครื่อง เปิดครั้งถัดไปขึ้นทันทีไม่ต้องรอเน็ต
+   เจอรุ่นใหม่เมื่อไรจะขึ้นแถบให้กดโหลด ไม่ต้องไปล้างแคชเอง
+   ถ้าวันไหนอยากปิด เปิดแอปด้วย ?nosw ต่อท้าย จะถอนออกและล้างให้เอง */
+(function(){
+  if(!('serviceWorker' in navigator)) return;
+  if(/[?&]nosw/.test(location.search)){
+    navigator.serviceWorker.getRegistrations()
+      .then(rs => rs.forEach(r => r.unregister())).catch(()=>{});
+    if(window.caches) caches.keys().then(ks => ks.forEach(k => caches.delete(k))).catch(()=>{});
+    return;
+  }
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').catch(()=>{});
+  });
+  navigator.serviceWorker.addEventListener('message', e => {
+    if(e.data === 'newbuild') swBar();
+  });
+})();
+
+function swBar(){
+  if(document.getElementById('swbar')) return;
+  const b = document.createElement('div');
+  b.id = 'swbar';
+  b.innerHTML = '<span>มีรุ่นใหม่พร้อมใช้แล้ว</span>' +
+    '<button onclick="swApply(this)">โหลดเลย</button>' +
+    '<button class="x" onclick="this.parentNode.remove()" aria-label="ปิด">×</button>';
+  document.body.appendChild(b);
+}
+
+async function swApply(btn){
+  if(btn){ btn.disabled = true; btn.textContent = 'กำลังโหลด…'; }
+  try{
+    const rs = await navigator.serviceWorker.getRegistrations();
+    rs.forEach(r => { if(r.waiting) r.waiting.postMessage('skipWaiting'); });
+  }catch(e){}
+  location.reload();
+}
 
 /* ============ แคชในเครื่อง — ทำให้เปิดแอปเร็วขึ้น ============
    เปิดแอป วาดจอจากข้อมูลครั้งก่อนทันที แล้วค่อยถามเซิร์ฟเวอร์ว่าเลขรุ่น
