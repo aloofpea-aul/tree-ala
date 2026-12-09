@@ -12,7 +12,8 @@
  * หน้าเว็บจะถอนตัวนี้ออกและล้างของที่เก็บไว้ให้เอง
  */
 
-var CACHE = 'tree-ala-v1';
+var CACHE = 'tree-ala-v2';
+var LATEST = '__latest_build';          /* ช่องจำเลขรุ่นล่าสุดที่เห็นจากเน็ต */
 var SHELL = [
   './',
   'index.html',
@@ -43,9 +44,23 @@ self.addEventListener('activate', function (e) {
   );
 });
 
-/* หน้าเว็บกดปุ่ม "โหลดเลย" จะส่งคำนี้มา ให้ตัวใหม่ขึ้นทำงานทันที */
 self.addEventListener('message', function (e) {
-  if (e.data === 'skipWaiting') self.skipWaiting();
+  var d = e.data;
+
+  /* หน้าเว็บกดปุ่ม "โหลดเลย" — ให้ตัวใหม่ขึ้นทำงานทันที */
+  if (d === 'skipWaiting') { self.skipWaiting(); return; }
+
+  /* หน้าเว็บถามว่าเลขรุ่นล่าสุดที่เห็นจากเน็ตคืออะไร
+     ถามเอาเองแบบนี้กันพลาด เผื่อข้อความที่เราส่งไปสวนทางกับจังหวะโหลดหน้า */
+  if (d === 'checkbuild') {
+    e.waitUntil(
+      caches.open(CACHE).then(function (c) { return c.match(LATEST); })
+        .then(function (r) { return r ? r.text() : ''; })
+        .then(function (b) {
+          if (e.source) e.source.postMessage({ latest: b });
+        }).catch(function () {})
+    );
+  }
 });
 
 self.addEventListener('fetch', function (e) {
@@ -56,24 +71,27 @@ self.addEventListener('fetch', function (e) {
   try { url = new URL(req.url); } catch (err) { return; }
   if (url.origin !== self.location.origin) return;        /* ของนอกบ้าน ปล่อยผ่าน */
 
-  if (req.mode === 'navigate') { e.respondWith(openApp(req)); return; }
+  if (req.mode === 'navigate') { e.respondWith(openApp(e)); return; }
+  if (url.search) return;                                 /* ขอแบบมีหางคำถาม ไม่ต้องเก็บ */
 
   /* ไฟล์ประกอบ เช่น ไอคอน — เอาของในเครื่องก่อน แล้วแอบอัปเดตไว้ใช้รอบหน้า */
   e.respondWith(
     caches.match(req).then(function (hit) {
       if (hit) {
-        fetch(req).then(function (res) {
-          if (res && res.ok) {
-            var cp = res.clone();
-            caches.open(CACHE).then(function (c) { c.put(req, cp); });
-          }
-        }).catch(function () {});
+        e.waitUntil(
+          fetch(req).then(function (res) {
+            if (res && res.ok) {
+              var cp = res.clone();
+              return caches.open(CACHE).then(function (c) { return c.put(req, cp); });
+            }
+          }).catch(function () {})
+        );
         return hit;
       }
       return fetch(req).then(function (res) {
         if (res && res.ok) {
           var cp = res.clone();
-          caches.open(CACHE).then(function (c) { c.put(req, cp); });
+          e.waitUntil(caches.open(CACHE).then(function (c) { return c.put(req, cp); }));
         }
         return res;
       });
@@ -88,8 +106,8 @@ function buildOf(txt) {
 }
 
 /* เปิดแอป — คืนของในเครื่องทันที แล้วแอบไปดูของใหม่
-   ถ้าเลขรุ่นไม่ตรงกับที่เก็บไว้ บอกทุกแท็บให้ขึ้นแถบ "มีรุ่นใหม่" */
-function openApp(req) {
+   ต้องใช้ waitUntil ครอบงานเบื้องหลังไว้ ไม่งั้นตัวช่วยถูกปิดก่อนโหลดเสร็จ */
+function openApp(e) {
   var page = new URL('index.html', self.location.href).href;
 
   return caches.open(CACHE).then(function (c) {
@@ -99,24 +117,30 @@ function openApp(req) {
         if (!res || !res.ok) return null;
         var cp = res.clone();
         return res.text().then(function (txt) {
-          return c.put('index.html', cp).then(function () {
-            if (!hit) return null;
-            return hit.clone().text().then(function (old) {
-              var a = buildOf(old), b = buildOf(txt);
-              if (a && b && a !== b) tellAll('newbuild');
-              return null;
+          var b = buildOf(txt);
+          return c.put('index.html', cp)
+            .then(function () {
+              if (b) return c.put(LATEST, new Response(b));
+            })
+            .then(function () {
+              if (!hit || !b) return null;
+              return hit.clone().text().then(function (old) {
+                var a = buildOf(old);
+                if (a && a !== b) tellAll('newbuild');
+              });
             });
-          });
         });
       }).catch(function () { return null; });
 
-      if (hit) return hit;                               /* มีของในเครื่อง ขึ้นทันที */
+      e.waitUntil(fresh);          /* อย่าเพิ่งปิดตัวช่วย รอให้ดูของใหม่เสร็จก่อน */
+
+      if (hit) return hit;         /* มีของในเครื่อง ขึ้นทันที */
 
       /* ครั้งแรกสุด ยังไม่มีอะไรในเครื่อง ต้องรอของจริง */
       return fresh
         .then(function () { return c.match('index.html'); })
-        .then(function (h2) { return h2 || fetch(req); })
-        .catch(function () { return fetch(req); });
+        .then(function (h2) { return h2 || fetch(e.request); })
+        .catch(function () { return fetch(e.request); });
     });
   });
 }
