@@ -136,10 +136,11 @@ tr.click:hover{background:#FBF8FD;cursor:pointer}
 .maplegend{position:absolute;left:12px;bottom:12px;z-index:20;background:rgba(255,255,255,.96);padding:10px 12px;border-radius:10px;border:1px solid var(--line);font-size:12px;line-height:1.9;box-shadow:0 2px 8px rgba(0,0,0,.12)}
 .maplegend i{display:inline-block;width:20px;height:5px;border-radius:3px;vertical-align:middle;margin-right:7px}
 .arbtn{border:1px solid #C98A16;background:#FFF8E8;color:#8A5E00;border-radius:9px;padding:7px 12px;font-size:12px;cursor:pointer;font-family:inherit;white-space:nowrap}
-#swbar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(92px + var(--navpad,0px));z-index:70;background:#2B2520;color:#fff;border-radius:12px;padding:9px 10px 9px 14px;font-size:12.5px;display:flex;align-items:center;gap:8px;box-shadow:0 5px 18px rgba(0,0,0,.32);max-width:92vw}
+#swbar{position:fixed;left:50%;transform:translateX(-50%);bottom:22px;z-index:70;background:#2B2520;color:#fff;border-radius:12px;padding:9px 10px 9px 14px;font-size:12.5px;display:flex;align-items:center;gap:8px;box-shadow:0 5px 18px rgba(0,0,0,.32);max-width:92vw}
 #swbar button{border:0;background:#C98A16;color:#fff;border-radius:8px;padding:6px 12px;font-size:12px;font-family:inherit;cursor:pointer;white-space:nowrap}
 #swbar button[disabled]{opacity:.6}
 #swbar button.x{background:transparent;color:#B9B2A9;padding:2px 5px;font-size:17px;line-height:1}
+@media (max-width:760px){#swbar{bottom:calc(92px + var(--navpad,0px))}}
 .arbtn.on{background:#C98A16;border-color:#C98A16;color:#fff;font-weight:600}
 .arbtn.undo{border-color:#B4402E;background:#FBECE8;color:#8A2E20}
 .arpanel{position:absolute;left:12px;top:12px;z-index:21;background:rgba(255,255,255,.97);border:1px solid #D9D5CC;border-radius:10px;padding:9px 11px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.14);max-width:min(320px,74vw)}
@@ -516,7 +517,7 @@ const HUB_GAS  = 'https://script.google.com/macros/s/AKfycbzqsOqJJQlF4SS1UX_YM6h
 const HUB_USER = 'pea_aoluek_username';
 const HUB_PASS = 'pea_aoluek_password';
 const APP_CODE = 'tree';
-const BUILD = '2026-12-09b';   // เลขรุ่นไฟล์ ใช้เช็กว่าเครื่องโหลดไฟล์ใหม่แล้วจริง
+const BUILD = '2026-12-09c';   // เลขรุ่นไฟล์ ใช้เช็กว่าเครื่องโหลดไฟล์ใหม่แล้วจริง
 
 /* ============ สถานะในหน่วยความจำ ============ */
 const S = { user:null, token:null, year:'2569', data:null, view:'dash', map:null, layers:null, sld:null,
