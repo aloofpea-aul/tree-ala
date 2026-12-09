@@ -533,7 +533,7 @@ const HUB_GAS  = 'https://script.google.com/macros/s/AKfycbzqsOqJJQlF4SS1UX_YM6h
 const HUB_USER = 'pea_aoluek_username';
 const HUB_PASS = 'pea_aoluek_password';
 const APP_CODE = 'tree';
-const BUILD = '2026-12-10a';   // เลขรุ่นไฟล์ ใช้เช็กว่าเครื่องโหลดไฟล์ใหม่แล้วจริง
+const BUILD = '2026-12-10b';   // เลขรุ่นไฟล์ ใช้เช็กว่าเครื่องโหลดไฟล์ใหม่แล้วจริง
 
 /* ============ สถานะในหน่วยความจำ ============ */
 const S = { user:null, token:null, year:'2569', data:null, view:'dash', map:null, layers:null, sld:null,
@@ -5696,14 +5696,18 @@ ${cut.length ? `<table>
   : (mp ? `<p class="note">ใบงานปีนี้กำหนดขอบเขตงานเป็นช่วงสายบนผังระบบจำหน่าย
       รายการด้านล่างคือช่วงสายที่กำหนดให้ใบงานนี้ ตรวจรับเมื่อ
       ${esc(r.round && r.round.AcceptDate ? thaiDate(r.round.AcceptDate) : '-')}</p>
-    <table>
-      <thead><tr><th style="width:13mm">ลำดับ</th><th style="width:30mm">ฟีดเดอร์</th>
-        <th style="width:24mm">ช่วงที่</th><th>บริเวณใกล้เคียง</th><th style="width:26mm">ระยะทาง (กม.)</th></tr></thead>
+    ${(() => {
+      const pl = mp.rows.some(x => x.place);     /* ไม่มีชื่อบริเวณก็ไม่ต้องมีช่องว่าง ๆ ในเอกสาร */
+      return `<table>
+      <thead><tr><th style="width:13mm">ลำดับ</th><th style="width:34mm">ฟีดเดอร์</th>
+        <th style="width:26mm">ช่วงที่</th>${pl ? '<th>บริเวณใกล้เคียง</th>' : ''}
+        <th style="width:30mm">ระยะทาง (กม.)</th></tr></thead>
       <tbody>${mp.rows.map((x, i) => `<tr><td class="c">${i+1}</td><td class="nw">${esc(x.feeder)}</td>
-        <td class="c">${esc(x.idx)}</td><td>${esc(x.place || '')}</td>
+        <td class="c">${esc(x.idx)}</td>${pl ? '<td>' + esc(x.place || '') + '</td>' : ''}
         <td class="n">${x.km ? fmt(x.km) : '-'}</td></tr>`).join('')}
-        <tr><td colspan="4" style="text-align:right;font-weight:700">รวม ${esc(mp.rows.length)} ช่วงสาย</td>
-            <td class="n amt">${fmt(mp.km)}</td></tr></tbody></table>`
+        <tr><td colspan="${pl ? 4 : 3}" style="text-align:right;font-weight:700">รวม ${esc(mp.rows.length)} ช่วงสาย</td>
+            <td class="n amt">${fmt(mp.km)}</td></tr></tbody></table>`;
+    })()}`
     : '<p class="note">ยังไม่มีรายการไลน์ที่บันทึกวันตัดของรอบนี้</p>')}
 
 <h2>๔. จุดที่ต้องแก้ไขและผลการแก้ไข</h2>
