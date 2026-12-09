@@ -136,11 +136,14 @@ tr.click:hover{background:#FBF8FD;cursor:pointer}
 .maplegend{position:absolute;left:12px;bottom:12px;z-index:20;background:rgba(255,255,255,.96);padding:10px 12px;border-radius:10px;border:1px solid var(--line);font-size:12px;line-height:1.9;box-shadow:0 2px 8px rgba(0,0,0,.12)}
 .maplegend i{display:inline-block;width:20px;height:5px;border-radius:3px;vertical-align:middle;margin-right:7px}
 .arbtn{border:1px solid #C98A16;background:#FFF8E8;color:#8A5E00;border-radius:9px;padding:7px 12px;font-size:12px;cursor:pointer;font-family:inherit;white-space:nowrap}
-#swbar{position:fixed;left:50%;transform:translateX(-50%);bottom:22px;z-index:70;background:#2B2520;color:#fff;border-radius:12px;padding:9px 10px 9px 14px;font-size:12.5px;display:flex;align-items:center;gap:8px;box-shadow:0 5px 18px rgba(0,0,0,.32);max-width:92vw}
-#swbar button{border:0;background:#C98A16;color:#fff;border-radius:8px;padding:6px 12px;font-size:12px;font-family:inherit;cursor:pointer;white-space:nowrap}
-#swbar button[disabled]{opacity:.6}
-#swbar button.x{background:transparent;color:#B9B2A9;padding:2px 5px;font-size:17px;line-height:1}
-@media (max-width:760px){#swbar{bottom:calc(92px + var(--navpad,0px))}}
+#bars{position:fixed;left:50%;transform:translateX(-50%);bottom:22px;z-index:70;display:flex;flex-direction:column;align-items:center;gap:8px;max-width:92vw}
+.notebar{background:#2B2520;color:#fff;border-radius:12px;padding:9px 10px 9px 14px;font-size:12.5px;display:flex;align-items:center;gap:8px;box-shadow:0 5px 18px rgba(0,0,0,.32)}
+.notebar.warn{background:#7E2A1E}
+.notebar.wait{background:#6E4B0E}
+.notebar button{border:0;background:#C98A16;color:#fff;border-radius:8px;padding:6px 12px;font-size:12px;font-family:inherit;cursor:pointer;white-space:nowrap}
+.notebar.warn button{background:#C4553E}
+.notebar button.x{background:transparent;color:#B9B2A9;padding:2px 5px;font-size:17px;line-height:1}
+@media (max-width:760px){#bars{bottom:calc(92px + var(--navpad,0px))}}
 .arbtn.on{background:#C98A16;border-color:#C98A16;color:#fff;font-weight:600}
 .arbtn.undo{border-color:#B4402E;background:#FBECE8;color:#8A2E20}
 .arpanel{position:absolute;left:12px;top:12px;z-index:21;background:rgba(255,255,255,.97);border:1px solid #D9D5CC;border-radius:10px;padding:9px 11px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.14);max-width:min(320px,74vw)}
@@ -517,7 +520,7 @@ const HUB_GAS  = 'https://script.google.com/macros/s/AKfycbzqsOqJJQlF4SS1UX_YM6h
 const HUB_USER = 'pea_aoluek_username';
 const HUB_PASS = 'pea_aoluek_password';
 const APP_CODE = 'tree';
-const BUILD = '2026-12-09c';   // เลขรุ่นไฟล์ ใช้เช็กว่าเครื่องโหลดไฟล์ใหม่แล้วจริง
+const BUILD = '2026-12-09d';   // เลขรุ่นไฟล์ ใช้เช็กว่าเครื่องโหลดไฟล์ใหม่แล้วจริง
 
 /* ============ สถานะในหน่วยความจำ ============ */
 const S = { user:null, token:null, year:'2569', data:null, view:'dash', map:null, layers:null, sld:null,
@@ -555,24 +558,108 @@ function swAsk(){
   }catch(e){}
 }
 
-function swBar(){
-  if(document.getElementById('swbar')) return;
-  const b = document.createElement('div');
-  b.id = 'swbar';
-  b.innerHTML = '<span>มีรุ่นใหม่พร้อมใช้แล้ว</span>' +
-    '<button onclick="swApply(this)">โหลดเลย</button>' +
-    '<button class="x" onclick="this.parentNode.remove()" aria-label="ปิด">×</button>';
-  document.body.appendChild(b);
+/* ===== แถบบอกเหตุ =====
+   ใช้ร่วมกันทุกเรื่อง — มีรุ่นใหม่ มีของค้างส่ง เน็ตช้า หรือแอปสะดุด
+   ขึ้นซ้อนกันได้ ไม่บังเนื้อหา กดปิดได้ทุกใบ
+   ไม่เรียกตัวช่วยอื่นเลย จะได้ใช้ได้แม้ตอนแอปยังตั้งตัวไม่เสร็จ */
+const BARFN = {};
+
+function barAdd(id, cls, text, actLabel, actFn){
+  if(!document.body) return;
+  let box = document.getElementById('bars');
+  if(!box){ box = document.createElement('div'); box.id = 'bars'; document.body.appendChild(box); }
+  let b = document.getElementById(id);
+  if(!b){ b = document.createElement('div'); b.id = id; box.appendChild(b); }
+  b.className = 'notebar' + (cls ? ' ' + cls : '');
+  b.textContent = '';
+  BARFN[id] = actFn || null;
+
+  const s = document.createElement('span');
+  s.textContent = text;
+  b.appendChild(s);
+
+  if(actLabel){
+    const a = document.createElement('button');
+    a.textContent = actLabel;
+    a.onclick = function(){ barHit(id); };
+    b.appendChild(a);
+  }
+  const x = document.createElement('button');
+  x.className = 'x'; x.textContent = '×';
+  x.setAttribute('aria-label', 'ปิด');
+  x.onclick = function(){ barDrop(id); };
+  b.appendChild(x);
 }
 
-async function swApply(btn){
-  if(btn){ btn.disabled = true; btn.textContent = 'กำลังโหลด…'; }
+function barDrop(id){
+  const b = document.getElementById(id);
+  if(b) b.remove();
+  delete BARFN[id];
+}
+
+function barHit(id){
+  const f = BARFN[id];
+  barDrop(id);
+  if(typeof f === 'function') f();
+}
+
+function swBar(){
+  barAdd('swbar', '', 'มีรุ่นใหม่พร้อมใช้แล้ว', 'โหลดเลย', swApply);
+}
+
+async function swApply(){
   try{
     const rs = await navigator.serviceWorker.getRegistrations();
     rs.forEach(r => { if(r.waiting) r.waiting.postMessage('skipWaiting'); });
   }catch(e){}
   location.reload();
 }
+
+/* ===== ตาข่ายรับข้อผิดพลาด =====
+   เดิมถ้าโค้ดสะดุดกลางคัน จอจะค้างเงียบ ๆ ไม่บอกอะไรเลย
+   ตอนนี้ดักไว้ แล้วขึ้นแถบบอกพร้อมปุ่มโหลดใหม่
+   ขึ้นอย่างมากนาทีละใบ จะได้ไม่รัวเป็นสิบใบตอนพลาดซ้ำ ๆ */
+let ERR_AT = 0;
+
+window.addEventListener('error', function(e){
+  if(e && e.target && e.target !== window) return;   /* รูปหรือสคริปต์ข้างนอกโหลดไม่ได้ ไม่ใช่เรื่องใหญ่ */
+  errNote(e && e.message);
+});
+
+window.addEventListener('unhandledrejection', function(e){
+  const r = e && e.reason;
+  errNote(r && (r.message || String(r)));
+});
+
+function errNote(msg){
+  const now = Date.now();
+  if(now - ERR_AT < 60000) return;
+  ERR_AT = now;
+  try{ console.warn('tree-ala', msg); }catch(e){}
+  barAdd('errbar', 'warn', 'แอปสะดุดไปนิดหนึ่ง ข้อมูลที่บันทึกแล้วยังอยู่ครบ',
+         'โหลดหน้าใหม่', function(){ location.reload(); });
+}
+
+/* ===== ของที่ยังค้างรอส่ง =====
+   บันทึกตอนไม่มีสัญญาณจะถูกเก็บไว้ในเครื่อง เดิมไม่มีอะไรบอกว่ายังค้างอยู่
+   ตอนนี้ขึ้นแถบให้เห็น กดส่งเองได้ และพอกลับมาออนไลน์จะส่งให้เอง */
+function queueCount(){
+  try{ return JSON.parse(localStorage.getItem(LS + '_queue') || '[]').length; }
+  catch(e){ return 0; }
+}
+
+function queueBar(){
+  const n = queueCount();
+  if(!n){ barDrop('qbar'); return; }
+  barAdd('qbar', 'wait', 'มี ' + n + ' รายการรอส่ง', 'ส่งเลย', function(){ flushQueue(); });
+}
+
+document.addEventListener('visibilitychange', function(){
+  if(document.visibilityState !== 'visible') return;
+  queueBar();
+  if(navigator.onLine) flushQueue();
+});
+window.addEventListener('load', function(){ setTimeout(queueBar, 1200); });
 
 /* ============ แคชในเครื่อง — ทำให้เปิดแอปเร็วขึ้น ============
    เปิดแอป วาดจอจากข้อมูลครั้งก่อนทันที แล้วค่อยถามเซิร์ฟเวอร์ว่าเลขรุ่น
@@ -699,7 +786,7 @@ function showLogin(msg){
 }
 
 /* แถบความคืบหน้าบนสุด ขึ้นเองทุกครั้งที่คุยกับเซิร์ฟเวอร์ ไม่ต้องสั่งทีละที่ */
-let NET = 0;
+let NET = 0, NETSLOW = null;
 function netBar(on){
   NET = Math.max(0, NET + (on ? 1 : -1));
   let b = document.getElementById('loadbar');
@@ -709,6 +796,18 @@ function netBar(on){
     document.body.appendChild(b);
   }
   b.classList.toggle('on', NET > 0);
+
+  /* รอเกินสิบสองวินาทีถือว่าผิดปกติ บอกให้รู้พร้อมปุ่มลองใหม่
+     ดีกว่าปล่อยให้หมุนค้างจนไม่รู้ว่าควรรอต่อหรือเลิกรอ */
+  if(NET > 0){
+    if(!NETSLOW) NETSLOW = setTimeout(function(){
+      barAdd('slowbar', 'wait', 'เครือข่ายตอบช้าผิดปกติ', 'ลองใหม่',
+             function(){ location.reload(); });
+    }, 12000);
+  }else{
+    clearTimeout(NETSLOW); NETSLOW = null;
+    barDrop('slowbar');
+  }
 }
 
 /* ============ คุยกับหลังบ้าน ============
@@ -2926,6 +3025,7 @@ function shrinkImage(file, max=1280, q=0.72){
 function queueOffline(item){
   const q = JSON.parse(localStorage.getItem(LS+'_queue') || '[]');
   q.push(item); localStorage.setItem(LS+'_queue', JSON.stringify(q));
+  queueBar();
 }
 
 async function flushQueue(){
@@ -2937,6 +3037,7 @@ async function flushQueue(){
   }
   localStorage.setItem(LS+'_queue', JSON.stringify(left));
   if(q.length !== left.length) toast('ส่งข้อมูลที่ค้างไว้แล้ว ' + (q.length-left.length) + ' รายการ');
+  queueBar();
 }
 window.addEventListener('online', flushQueue);
 
